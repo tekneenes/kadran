@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
 import { X, Volume2, VolumeX, CloudRain, ShieldAlert, SlidersHorizontal, Maximize, Minimize, Newspaper, Pin } from 'lucide-react';
 
 interface SettingsDialogProps {
@@ -23,7 +22,7 @@ interface SettingsDialogProps {
   setWarningBeep: (val: boolean) => void;
 }
 
-export const SettingsDialog: React.FC<SettingsDialogProps> = ({
+const SettingsDialogInner: React.FC<SettingsDialogProps> = ({
   isOpen,
   onClose,
   isTickingEnabled,
@@ -46,69 +45,47 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
+    if (!isOpen) return;
     const handleFullscreenChange = () => {
       setIsFullscreen(!!document.fullscreenElement);
     };
 
     document.addEventListener('fullscreenchange', handleFullscreenChange);
-    // Initial check
     handleFullscreenChange();
 
     return () => {
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
     };
-  }, []);
+  }, [isOpen]);
 
   const toggleFullscreen = async () => {
     try {
       if (!document.fullscreenElement) {
         await document.documentElement.requestFullscreen();
-      } else {
-        if (document.exitFullscreen) {
-          await document.exitFullscreen();
-        }
+      } else if (document.exitFullscreen) {
+        await document.exitFullscreen();
       }
     } catch (e) {
       console.warn("Fullscreen API is not fully supported or allowed here:", e);
     }
   };
 
-  // Ensure AudioContext is initialized/resumed on interaction
-  const handleInteraction = () => {
-    try {
-      const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-      if (AudioContextClass) {
-        const tempCtx = new AudioContextClass();
-        tempCtx.resume();
-      }
-    } catch (e) {
-      console.warn(e);
-    }
-  };
+  if (!isOpen) return null;
 
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          {/* Backdrop Blur Overlay */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onClose}
-            className="absolute inset-0 bg-zinc-950/80 backdrop-blur-md"
-            id="settings-backdrop"
-          />
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      {/* Backdrop Overlay */}
+      <div
+        onClick={onClose}
+        className="absolute inset-0 bg-zinc-950/80 backdrop-blur-sm animate-modal-fade"
+        id="settings-backdrop"
+      />
 
-          {/* Modal Card content */}
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: 15 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 15 }}
-            transition={{ type: 'spring', duration: 0.4, bounce: 0.15 }}
-            className="relative w-full max-w-md bg-zinc-900 border border-zinc-800/80 shadow-2xl rounded-2xl p-6 overflow-hidden paper-texture-card select-none z-10"
-            id="settings-modal"
-          >
+      {/* Modal Card content */}
+      <div
+        className="relative w-full max-w-md bg-zinc-900 border border-zinc-800/80 shadow-2xl rounded-2xl p-6 overflow-hidden paper-texture-card select-none z-10 animate-modal-pop"
+        id="settings-modal"
+      >
             {/* Top Amber Accented bar */}
             <div className="absolute top-0 left-0 right-0 h-1 bg-amber-500" />
 
@@ -145,7 +122,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                   </div>
                   <button
                     onClick={() => {
-                      handleInteraction();
                       setIsTickingEnabled(!isTickingEnabled);
                     }}
                     className={`flex items-center justify-center p-2 rounded-xl border transition-all cursor-pointer ${
@@ -174,7 +150,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                 <div className="grid grid-cols-3 gap-2">
                   <button
                     onClick={() => {
-                      handleInteraction();
                       setAmbientSound('none');
                     }}
                     className={`p-3 rounded-xl border font-mono text-[10px] font-bold uppercase transition-all duration-200 cursor-pointer ${
@@ -189,7 +164,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
 
                   <button
                     onClick={() => {
-                      handleInteraction();
                       setAmbientSound('white');
                     }}
                     className={`flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl border font-mono text-[10px] font-bold uppercase transition-all duration-200 cursor-pointer ${
@@ -205,7 +179,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
 
                   <button
                     onClick={() => {
-                      handleInteraction();
                       setAmbientSound('rain');
                     }}
                     className={`flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl border font-mono text-[10px] font-bold uppercase transition-all duration-200 cursor-pointer ${
@@ -234,7 +207,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                   </div>
                   <button
                     onClick={() => {
-                      handleInteraction();
                       setIsNewsDisabled(!isNewsDisabled);
                     }}
                     className={`flex items-center justify-center p-2 rounded-xl border transition-all cursor-pointer ${
@@ -249,42 +221,31 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                 </div>
 
                 {/* Footer Kapanmasını Engelle Switch (Only show if news is active) */}
-                <AnimatePresence>
-                  {!isNewsDisabled && (
-                    <motion.div
-                      initial={{ opacity: 0, height: 0, marginTop: 0 }}
-                      animate={{ opacity: 1, height: 'auto', marginTop: 8 }}
-                      exit={{ opacity: 0, height: 0, marginTop: 0 }}
-                      transition={{ duration: 0.2 }}
-                      className="overflow-hidden"
-                    >
-                      <div className="flex items-center justify-between pl-3 border-l-2 border-zinc-800/80">
-                        <div className="flex flex-col">
-                          <span className="text-xs font-bold text-zinc-300 uppercase tracking-wide">
-                            Alt Paneli Sabitle
-                          </span>
-                          <span className="text-[10px] text-zinc-500 font-mono">
-                            Zamanlayıcı çalışırken haber akışının kapanmasını önler.
-                          </span>
-                        </div>
-                        <button
-                          onClick={() => {
-                            handleInteraction();
-                            setKeepFooterVisible(!keepFooterVisible);
-                          }}
-                          className={`flex items-center justify-center p-2 rounded-xl border transition-all cursor-pointer ${
-                            keepFooterVisible
-                              ? 'bg-amber-950/40 text-amber-400 border-amber-500/30 shadow-[0_0_8px_rgba(245,158,11,0.15)]'
-                              : 'bg-zinc-950/40 text-zinc-600 border-zinc-800/80 hover:text-zinc-400'
-                          }`}
-                          id="toggle-keep-footer-btn"
-                        >
-                          <Pin className="w-4 h-4" />
-                        </button>
+                {!isNewsDisabled && (
+                  <div className="overflow-hidden mt-2 animate-modal-fade">
+                    <div className="flex items-center justify-between pl-3 border-l-2 border-zinc-800/80">
+                      <div className="flex flex-col">
+                        <span className="text-xs font-bold text-zinc-300 uppercase tracking-wide">
+                          Alt Paneli Sabitle
+                        </span>
+                        <span className="text-[10px] text-zinc-500 font-mono">
+                          Zamanlayıcı çalışırken haber akışının kapanmasını önler.
+                        </span>
                       </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+                      <button
+                        onClick={() => setKeepFooterVisible(!keepFooterVisible)}
+                        className={`flex items-center justify-center p-2 rounded-xl border transition-all cursor-pointer ${
+                          keepFooterVisible
+                            ? 'bg-amber-950/40 text-amber-400 border-amber-500/30 shadow-[0_0_8px_rgba(245,158,11,0.15)]'
+                            : 'bg-zinc-950/40 text-zinc-600 border-zinc-800/80 hover:text-zinc-400'
+                        }`}
+                        id="toggle-keep-footer-btn"
+                      >
+                        <Pin className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Inactivity Mode Section */}
@@ -301,7 +262,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     onClick={() => {
-                      handleInteraction();
                       setInactivityBehavior('full');
                     }}
                     className={`flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl border text-center font-mono transition-all duration-200 cursor-pointer ${
@@ -317,7 +277,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
 
                   <button
                     onClick={() => {
-                      handleInteraction();
                       setInactivityBehavior('minimal');
                     }}
                     className={`flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl border text-center font-mono transition-all duration-200 cursor-pointer ${
@@ -347,7 +306,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                 <div className="grid grid-cols-3 gap-2">
                   <button
                     onClick={() => {
-                      handleInteraction();
                       setCountdownWarning('off');
                     }}
                     className={`p-2.5 rounded-xl border font-mono text-[9px] font-bold uppercase transition-all duration-200 cursor-pointer ${
@@ -362,7 +320,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
 
                   <button
                     onClick={() => {
-                      handleInteraction();
                       setCountdownWarning('5');
                     }}
                     className={`p-2.5 rounded-xl border font-mono text-[9px] font-bold uppercase transition-all duration-200 cursor-pointer ${
@@ -377,7 +334,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
 
                   <button
                     onClick={() => {
-                      handleInteraction();
                       setCountdownWarning('10');
                     }}
                     className={`p-2.5 rounded-xl border font-mono text-[9px] font-bold uppercase transition-all duration-200 cursor-pointer ${
@@ -405,7 +361,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                   </div>
                   <button
                     onClick={() => {
-                      handleInteraction();
                       setWarningBeep(!warningBeep);
                     }}
                     className={`flex items-center justify-center p-2 rounded-xl border transition-all cursor-pointer ${
@@ -435,7 +390,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     onClick={() => {
-                      handleInteraction();
                       setAlarmSound('classic');
                     }}
                     className={`p-2.5 rounded-xl border font-mono text-[9px] font-bold uppercase transition-all duration-200 cursor-pointer ${
@@ -450,7 +404,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
 
                   <button
                     onClick={() => {
-                      handleInteraction();
                       setAlarmSound('cool');
                     }}
                     className={`p-2.5 rounded-xl border font-mono text-[9px] font-bold uppercase transition-all duration-200 cursor-pointer ${
@@ -478,7 +431,6 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                   </div>
                   <button
                     onClick={() => {
-                      handleInteraction();
                       toggleFullscreen();
                     }}
                     className={`flex items-center justify-center p-2 rounded-xl border transition-all cursor-pointer ${
@@ -514,9 +466,10 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                 TAMAM
               </button>
             </div>
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>
+      </div>
+    </div>
   );
 };
+
+export const SettingsDialog = React.memo(SettingsDialogInner);
+export default SettingsDialog;

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { CityWeather, WeatherData } from '../types';
 import { Sun, Cloud, CloudSun, CloudFog, CloudDrizzle, CloudRain, Snowflake, CloudLightning, MapPin, Wind, Droplets, Settings } from 'lucide-react';
 
@@ -15,7 +15,7 @@ interface WeatherWidgetProps {
   onOpenSettings?: () => void;
 }
 
-export const WeatherWidget: React.FC<WeatherWidgetProps> = ({ onOpenSettings }) => {
+const WeatherWidgetInner: React.FC<WeatherWidgetProps> = ({ onOpenSettings }) => {
   const [selectedCity, setSelectedCity] = useState<CityWeather>(TURKEY_CITIES[0]);
   const [weather, setWeather] = useState<WeatherData>({
     cityName: TURKEY_CITIES[0].name,
@@ -28,16 +28,16 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({ onOpenSettings }) 
     error: null,
   });
 
-  const fetchWeather = async (city: CityWeather) => {
+  const fetchWeather = useCallback(async (city: CityWeather, signal?: AbortSignal) => {
     try {
       setWeather((prev) => ({ ...prev, loading: true, error: null }));
-      
+
       const url = `https://api.open-meteo.com/v1/forecast?latitude=${city.latitude}&longitude=${city.longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m&timezone=Europe%2FIstanbul`;
-      
-      const res = await fetch(url);
+
+      const res = await fetch(url, { signal });
       if (!res.ok) throw new Error('Hava durumu verisi alınamadı');
       const data = await res.json();
-      
+
       const current = data.current;
       setWeather({
         cityName: city.name,
@@ -49,7 +49,8 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({ onOpenSettings }) 
         loading: false,
         error: null,
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
+      if ((err as { name?: string })?.name === 'AbortError') return;
       console.error('Weather fetch error:', err);
       setWeather((prev) => ({
         ...prev,
@@ -57,11 +58,13 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({ onOpenSettings }) 
         error: 'Bağlantı hatası',
       }));
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchWeather(selectedCity);
-  }, [selectedCity]);
+    const controller = new AbortController();
+    fetchWeather(selectedCity, controller.signal);
+    return () => controller.abort();
+  }, [selectedCity, fetchWeather]);
 
   // Map WMO weather code to icon and Turkish text
   const getWeatherDetails = (code: number) => {
@@ -110,7 +113,7 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({ onOpenSettings }) 
   const details = getWeatherDetails(weather.weatherCode);
 
   return (
-    <div className="flex items-center gap-3 p-2.5 bg-zinc-950/50 backdrop-blur-md rounded-xl border border-zinc-800/40 shadow-lg paper-texture-card w-full md:w-[350px] xl:w-[410px] h-[72px] xl:h-[82px] overflow-hidden select-none">
+    <div className="flex items-center gap-3 p-2.5 bg-zinc-950/60 rounded-xl border border-zinc-800/40 shadow-lg paper-texture-card w-full md:w-[350px] xl:w-[410px] h-[72px] xl:h-[82px] overflow-hidden select-none">
       
       {/* City & Temperature Side */}
       <div className="flex flex-col justify-center pr-3 border-r border-zinc-800/60 shrink-0 h-full min-w-[100px] xl:min-w-[115px]">
@@ -202,3 +205,5 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({ onOpenSettings }) 
     </div>
   );
 };
+
+export const WeatherWidget = React.memo(WeatherWidgetInner);

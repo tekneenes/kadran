@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { NewsItem } from '../services/rssService';
 
 interface NewsTickerProps {
   news: NewsItem[];
   loading: boolean;
   isNewsDisabled?: boolean;
+  isVisible?: boolean;
 }
 
 const infoItems = [
@@ -13,7 +14,7 @@ const infoItems = [
   "© 2026 KADRAN • Retro Flip Timer"
 ];
 
-export const NewsTicker: React.FC<NewsTickerProps> = ({ news, loading, isNewsDisabled }) => {
+const NewsTickerInner: React.FC<NewsTickerProps> = ({ news, loading, isNewsDisabled, isVisible = true }) => {
   const [isPaused, setIsPaused] = React.useState(false);
   const timeoutRef = React.useRef<NodeJS.Timeout | null>(null);
 
@@ -44,9 +45,8 @@ export const NewsTicker: React.FC<NewsTickerProps> = ({ news, loading, isNewsDis
     };
   }, []);
 
-  const getCombinedItems = (): NewsItem[] => {
+  const combinedItems = useMemo((): NewsItem[] => {
     if (isNewsDisabled || news.length === 0) {
-      // Fallback if news failed to load or is disabled
       return infoItems.map((text, idx) => ({
         id: `info-${idx}`,
         title: text,
@@ -56,12 +56,12 @@ export const NewsTicker: React.FC<NewsTickerProps> = ({ news, loading, isNewsDis
       }));
     }
 
+    const cappedNews = news.slice(0, 30);
     const combined: NewsItem[] = [];
     let infoIndex = 0;
 
-    for (let i = 0; i < news.length; i++) {
-      combined.push(news[i]);
-      // Interleave one system info item every 8 news items
+    for (let i = 0; i < cappedNews.length; i++) {
+      combined.push(cappedNews[i]);
       if ((i + 1) % 8 === 0) {
         const infoText = infoItems[infoIndex % infoItems.length];
         combined.push({
@@ -75,7 +75,6 @@ export const NewsTicker: React.FC<NewsTickerProps> = ({ news, loading, isNewsDis
       }
     }
 
-    // In case we have less than 8 news items, make sure we append at least one info item
     if (combined.length > 0 && infoIndex === 0) {
       combined.push({
         id: `info-end`,
@@ -87,7 +86,7 @@ export const NewsTicker: React.FC<NewsTickerProps> = ({ news, loading, isNewsDis
     }
 
     return combined;
-  };
+  }, [news, isNewsDisabled]);
 
   const getSourceStyles = (source: string) => {
     switch (source.toLowerCase()) {
@@ -110,8 +109,6 @@ export const NewsTicker: React.FC<NewsTickerProps> = ({ news, loading, isNewsDis
         return 'text-zinc-400 bg-zinc-900/30 border-zinc-800/40';
     }
   };
-
-  const combinedItems = getCombinedItems();
 
   const renderItem = (item: NewsItem) => {
     if (item.type === 'info') {
@@ -189,7 +186,7 @@ export const NewsTicker: React.FC<NewsTickerProps> = ({ news, loading, isNewsDis
             className="animate-marquee gap-1 items-center"
             style={{ 
               '--marquee-duration': `${Math.max(50, combinedItems.length * 4)}s`,
-              animationPlayState: isPaused ? 'paused' : 'running'
+              animationPlayState: (isPaused || !isVisible) ? 'paused' : 'running'
             } as React.CSSProperties}
           >
             {/* Render items twice to build a seamless marquee loop */}
@@ -201,3 +198,5 @@ export const NewsTicker: React.FC<NewsTickerProps> = ({ news, loading, isNewsDis
     </div>
   );
 };
+
+export const NewsTicker = React.memo(NewsTickerInner);

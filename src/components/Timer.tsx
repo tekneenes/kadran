@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { FlipDigit } from './FlipDigit';
 import { TimerMode } from '../types';
-import { Play, Pause, RotateCcw, Volume2, VolumeX, Sparkles, Coffee, Clock } from 'lucide-react';
+import { Play, Pause, RotateCcw } from 'lucide-react';
 
 const basePresets: number[] = [];
 // 1 to 59:
@@ -50,9 +50,8 @@ export const Timer: React.FC<TimerProps> = ({
 
   // Quick Preset Scroll Wheel States
   const [wheelIndex, setWheelIndex] = useState(basePresets.length + 24); // Start at 25 in the middle copy
-  const [isDraggingState, setIsDraggingState] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const scrollTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const scrollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Drag-to-scroll refs
   const isDragging = useRef(false);
@@ -217,10 +216,26 @@ export const Timer: React.FC<TimerProps> = ({
     onActiveChange?.(isActive);
   }, [isActive, onActiveChange]);
 
-  // Web Audio Context reference for synthesizers
+  // Web Audio Context reference for synthesizers (single lazy instance + cached noise buffer)
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const noiseNodeRef = useRef<AudioWorkletNode | ScriptProcessorNode | null>(null);
+  const noiseBufferRef = useRef<AudioBuffer | null>(null);
+  const noiseNodeRef = useRef<AudioBufferSourceNode | null>(null);
   const noiseFilterNodeRef = useRef<BiquadFilterNode | null>(null);
+
+  // Clean up AudioContext on unmount to prevent native audio thread leaks
+  useEffect(() => {
+    return () => {
+      if (noiseNodeRef.current) {
+        try { noiseNodeRef.current.stop(); } catch {}
+        noiseNodeRef.current = null;
+      }
+      if (audioCtxRef.current) {
+        audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
+      noiseBufferRef.current = null;
+    };
+  }, []);
 
   // Synchronize base values based on modes
   useEffect(() => {
@@ -404,33 +419,31 @@ export const Timer: React.FC<TimerProps> = ({
     }
   };
 
-  // Synthesize ambient noise (White Noise or Rain filter)
+  // Synthesize ambient noise (White Noise or Rain filter) with cached AudioBuffer
   const startAmbientNoise = (type: 'white' | 'rain') => {
     stopAmbientNoise();
     try {
       const ctx = getAudioContext();
-      const bufferSize = 2 * ctx.sampleRate;
-      const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-      const output = noiseBuffer.getChannelData(0);
-      
-      // Generate White Noise
-      for (let i = 0; i < bufferSize; i++) {
-        output[i] = Math.random() * 2 - 1;
+      if (!noiseBufferRef.current || noiseBufferRef.current.sampleRate !== ctx.sampleRate) {
+        const bufferSize = 2 * ctx.sampleRate;
+        const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+        const output = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          output[i] = Math.random() * 2 - 1;
+        }
+        noiseBufferRef.current = noiseBuffer;
       }
 
       const whiteNoise = ctx.createBufferSource();
-      whiteNoise.buffer = noiseBuffer;
+      whiteNoise.buffer = noiseBufferRef.current;
       whiteNoise.loop = true;
 
-      // Filter Node
       const filter = ctx.createBiquadFilter();
       if (type === 'rain') {
-        // Low pass filter for warm rain splash
         filter.type = 'bandpass';
         filter.frequency.setValueAtTime(450, ctx.currentTime);
         filter.Q.setValueAtTime(1.0, ctx.currentTime);
       } else {
-        // Soft white noise filter
         filter.type = 'lowpass';
         filter.frequency.setValueAtTime(1000, ctx.currentTime);
       }
@@ -444,8 +457,7 @@ export const Timer: React.FC<TimerProps> = ({
 
       whiteNoise.start();
 
-      // Store refs to stop later
-      noiseNodeRef.current = whiteNoise as any;
+      noiseNodeRef.current = whiteNoise;
       noiseFilterNodeRef.current = filter;
     } catch (e) {
       console.warn('Could not start ambient noise', e);
@@ -472,54 +484,51 @@ export const Timer: React.FC<TimerProps> = ({
     return () => stopAmbientNoise();
   }, [ambientSound, isActive]);
 
-  // Main countdown loop
+  // Refs for stable 1-second interval without tearing down/recreating every tick
+  const timeRef = useRef({ hours, minutes, seconds });
+  timeRef.current = { hours, minutes, seconds };
+  const optsRef = useRef({ isTickingEnabled, countdownWarning, alarmSound, warningBeep });
+  optsRef.current = { isTickingEnabled, countdownWarning, alarmSound, warningBeep };
+
+  // Main countdown loop (single stable interval while active)
   useEffect(() => {
-    let interval: NodeJS.Timeout | null = null;
+    if (!isActive) return;
 
-    if (isActive) {
-      interval = setInterval(() => {
-        const warningThreshold = countdownWarning === 'off' ? 0 : parseInt(countdownWarning, 10);
-        const isWarningTick = hours === 0 && minutes === 0 && seconds > 0 && seconds <= warningThreshold;
+    const interval = setInterval(() => {
+      const { hours: h, minutes: m, seconds: s } = timeRef.current;
+      const { isTickingEnabled: tick, countdownWarning: warn, alarmSound: alarm, warningBeep: beep } = optsRef.current;
+      const warningThreshold = warn === 'off' ? 0 : parseInt(warn, 10);
+      const isWarningTick = h === 0 && m === 0 && s > 0 && s <= warningThreshold;
 
-        if (seconds > 0) {
-          setSeconds((s) => s - 1);
-          if (isWarningTick && warningBeep) {
-            playWarningBeep();
-          } else if (isTickingEnabled) {
-            playTickSound();
-          }
-        } else if (minutes > 0) {
-          setMinutes((m) => m - 1);
-          setSeconds(59);
-          if (isTickingEnabled) {
-            playTickSound();
-          }
-        } else if (hours > 0) {
-          setHours((h) => h - 1);
-          setMinutes(59);
-          setSeconds(59);
-          if (isTickingEnabled) {
-            playTickSound();
-          }
-        } else {
-          // Timer finished!
-          setIsActive(false);
-          setIsDirty(false);
-          if (alarmSound === 'cool') {
-            playCoolChime();
-          } else {
-            playCompletionSound();
-          }
+      if (s > 0) {
+        setSeconds(s - 1);
+        if (isWarningTick && beep) {
+          playWarningBeep();
+        } else if (tick) {
+          playTickSound();
         }
-      }, 1000);
-    } else {
-      if (interval) clearInterval(interval);
-    }
+      } else if (m > 0) {
+        setMinutes(m - 1);
+        setSeconds(59);
+        if (tick) playTickSound();
+      } else if (h > 0) {
+        setHours(h - 1);
+        setMinutes(59);
+        setSeconds(59);
+        if (tick) playTickSound();
+      } else {
+        setIsActive(false);
+        setIsDirty(false);
+        if (alarm === 'cool') {
+          playCoolChime();
+        } else {
+          playCompletionSound();
+        }
+      }
+    }, 1000);
 
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-  }, [isActive, hours, minutes, seconds, isTickingEnabled]);
+    return () => clearInterval(interval);
+  }, [isActive]);
 
   const toggleTimer = () => {
     // Init audio on user gesture
@@ -694,14 +703,12 @@ export const Timer: React.FC<TimerProps> = ({
               onScroll={handleScroll}
               onMouseDown={(e) => {
                 isDragging.current = true;
-                setIsDraggingState(true);
                 hasDragged.current = false;
                 dragStartX.current = e.clientX;
                 dragScrollLeft.current = scrollContainerRef.current!.scrollLeft;
               }}
               onMouseUp={() => {
                 isDragging.current = false;
-                setIsDraggingState(false);
                 if (hasDragged.current) {
                   scrollToIndex(wheelIndex, 'smooth');
                 }
@@ -709,7 +716,6 @@ export const Timer: React.FC<TimerProps> = ({
               onMouseLeave={() => {
                 if (isDragging.current) {
                   isDragging.current = false;
-                  setIsDraggingState(false);
                   if (hasDragged.current) {
                     scrollToIndex(wheelIndex, 'smooth');
                   }
@@ -723,16 +729,14 @@ export const Timer: React.FC<TimerProps> = ({
                 if (deltaX > 4) {
                   hasDragged.current = true;
                 }
-                const walk = (x - dragStartX.current) * 1.4; // 1:1 direct tracking drag multiplier for high-precision sensitivity
+                const walk = (x - dragStartX.current) * 1.4;
                 scrollContainerRef.current!.scrollLeft = dragScrollLeft.current - walk;
               }}
               onTouchStart={() => {
                 isDragging.current = true;
-                setIsDraggingState(true);
               }}
               onTouchEnd={() => {
                 isDragging.current = false;
-                setIsDraggingState(false);
               }}
               className="w-full h-full overflow-x-auto overflow-y-hidden flex items-center scrollbar-none relative z-1 cursor-grab active:cursor-grabbing"
               style={{
@@ -743,9 +747,12 @@ export const Timer: React.FC<TimerProps> = ({
               {/* Left Spacer so the first item centers perfectly */}
               <div className="w-[112px] shrink-0" />
               
-              {/* Presets */}
+              {/* Presets (only render visible text for nearby items when inactive to minimize DOM diffing) */}
               {presets.map((preset, idx) => {
                 const distance = Math.abs(idx - wheelIndex);
+                if (distance > 3) {
+                  return <div key={idx} className="w-14 shrink-0 pointer-events-none" aria-hidden="true" />;
+                }
                 
                 // Get display formatting (value and unit)
                 const isHour = preset >= 60;

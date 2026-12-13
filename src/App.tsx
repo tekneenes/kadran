@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { MarketWidget } from './components/MarketWidget';
 import { WeatherWidget } from './components/WeatherWidget';
 import { Timer } from './components/Timer';
-import { SettingsDialog } from './components/SettingsDialog';
 import { NewsTicker } from './components/NewsTicker';
 import { fetchAllNews, NewsItem } from './services/rssService';
+
+const SettingsDialog = lazy(() => import('./components/SettingsDialog'));
 
 export default function App() {
   const [isTickingEnabled, setIsTickingEnabled] = useState(() => {
@@ -111,31 +112,48 @@ export default function App() {
   }, [isNewsDisabled]);
 
   const [isImmersive, setIsImmersive] = useState(false);
+  const [isTabHidden, setIsTabHidden] = useState(() => typeof document !== 'undefined' && document.hidden);
+  const isImmersiveRef = useRef(false);
+  isImmersiveRef.current = isImmersive;
 
-  // Inactivity tracking for immersive mode (10s of no movement triggers immersive mode when timer is active)
+  // Pause background widget timers/animations when tab is hidden
+  useEffect(() => {
+    const onVisChange = () => setIsTabHidden(document.hidden);
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => document.removeEventListener('visibilitychange', onVisChange);
+  }, []);
+
+  // Inactivity tracking for immersive mode (throttled + passive listeners)
   useEffect(() => {
     if (!isTimerActive) {
       setIsImmersive(false);
       return;
     }
 
-    let timeoutId: NodeJS.Timeout;
+    let timeoutId: ReturnType<typeof setTimeout>;
+    let lastEventTs = 0;
 
     const resetInactivityTimeout = () => {
-      setIsImmersive(false);
+      const now = Date.now();
+      // Throttle high-frequency mousemove/touchmove events to once per 250ms
+      if (!isImmersiveRef.current && now - lastEventTs < 250) return;
+      lastEventTs = now;
+
+      if (isImmersiveRef.current) {
+        setIsImmersive(false);
+      }
       if (timeoutId) clearTimeout(timeoutId);
-      
+
       timeoutId = setTimeout(() => {
         setIsImmersive(true);
-      }, 10000); // 10 seconds
+      }, 10000);
     };
 
-    // Initialize/reset on start
-    resetInactivityTimeout();
+    timeoutId = setTimeout(() => setIsImmersive(true), 10000);
 
-    const events = ['mousemove', 'mousedown', 'keydown', 'click', 'touchstart', 'touchmove', 'scroll'];
+    const events: (keyof WindowEventMap)[] = ['mousemove', 'mousedown', 'keydown', 'click', 'touchstart', 'touchmove', 'scroll'];
     events.forEach(event => {
-      window.addEventListener(event, resetInactivityTimeout);
+      window.addEventListener(event, resetInactivityTimeout, { passive: true });
     });
 
     return () => {
@@ -145,6 +163,9 @@ export default function App() {
       });
     };
   }, [isTimerActive]);
+
+  const handleOpenSettings = useCallback(() => setIsSettingsOpen(true), []);
+  const handleCloseSettings = useCallback(() => setIsSettingsOpen(false), []);
 
   // Automatically hide the footer 5 seconds after starting the timer (unless keepFooterVisible is true)
   // In full immersive mode, always hide it. In minimal immersive mode, keep it visible.
@@ -177,9 +198,14 @@ export default function App() {
     <div className={`h-screen max-h-screen w-full text-zinc-100 paper-texture-dark flex flex-col justify-between relative overflow-hidden select-none transition-all duration-700 ease-in-out ${
       isImmersive ? 'cursor-none' : ''
     }`}>
-      {/* Decorative Warm Ambient Glow Overlay */}
-      <div className="absolute top-0 left-1/4 w-[500px] h-[500px] bg-amber-500/5 rounded-full blur-[120px] pointer-events-none" />
-      <div className="absolute bottom-0 right-1/4 w-[600px] h-[600px] bg-blue-500/3.5 rounded-full blur-[140px] pointer-events-none" />
+      {/* Decorative Warm Ambient Glow Overlay (pure CSS radial-gradient — zero GPU blur(140px) texture cost) */}
+      <div
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          backgroundImage:
+            'radial-gradient(circle 420px at 38% 12%, rgba(245, 158, 11, 0.055), transparent 70%), radial-gradient(circle 480px at 66% 88%, rgba(59, 130, 246, 0.04), transparent 70%)',
+        }}
+      />
 
       {/* Top Header Section (Widgets) */}
       <header className={`w-full max-w-[96%] mx-auto px-4 flex flex-col md:flex-row justify-between items-start md:items-stretch gap-4 z-10 shrink-0 transition-all duration-700 ease-in-out ${
@@ -189,7 +215,7 @@ export default function App() {
       }`}>
         {/* Top Left: Markets & Clock */}
         <div className="w-full md:w-auto animate-[fadeIn_0.6s_ease-out]">
-          <MarketWidget />
+          <MarketWidget isPaused={immersiveMode === 'full' || isTabHidden} />
         </div>
 
         {/* Brand / Logo */}
@@ -237,7 +263,7 @@ export default function App() {
 
         {/* Top Right: Weather Widget */}
         <div className="w-full md:w-auto flex justify-end animate-[fadeIn_0.6s_ease-out_0.1s_both]">
-          <WeatherWidget onOpenSettings={() => setIsSettingsOpen(true)} />
+          <WeatherWidget onOpenSettings={handleOpenSettings} />
         </div>
       </header>
 
@@ -265,31 +291,35 @@ export default function App() {
           ? 'translate-y-0 opacity-100' 
           : 'translate-y-full opacity-0 pointer-events-none'
       }`}>
-        <NewsTicker news={news} loading={isNewsLoading} isNewsDisabled={isNewsDisabled} />
+        <NewsTicker news={news} loading={isNewsLoading} isNewsDisabled={isNewsDisabled} isVisible={showFooter && !isTabHidden} />
       </footer>
     </div>
 
-      {/* Settings Dialog Overlay */}
-      <SettingsDialog 
-        isOpen={isSettingsOpen} 
-        onClose={() => setIsSettingsOpen(false)}
-        isTickingEnabled={isTickingEnabled}
-        setIsTickingEnabled={setIsTickingEnabled}
-        ambientSound={ambientSound}
-        setAmbientSound={setAmbientSound}
-        isNewsDisabled={isNewsDisabled}
-        setIsNewsDisabled={setIsNewsDisabled}
-        keepFooterVisible={keepFooterVisible}
-        setKeepFooterVisible={setKeepFooterVisible}
-        inactivityBehavior={inactivityBehavior}
-        setInactivityBehavior={setInactivityBehavior}
-        countdownWarning={countdownWarning}
-        setCountdownWarning={setCountdownWarning}
-        alarmSound={alarmSound}
-        setAlarmSound={setAlarmSound}
-        warningBeep={warningBeep}
-        setWarningBeep={setWarningBeep}
-      />
+      {/* Settings Dialog Overlay (lazy-loaded only when opened) */}
+      {isSettingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsDialog
+            isOpen={isSettingsOpen}
+            onClose={handleCloseSettings}
+            isTickingEnabled={isTickingEnabled}
+            setIsTickingEnabled={setIsTickingEnabled}
+            ambientSound={ambientSound}
+            setAmbientSound={setAmbientSound}
+            isNewsDisabled={isNewsDisabled}
+            setIsNewsDisabled={setIsNewsDisabled}
+            keepFooterVisible={keepFooterVisible}
+            setKeepFooterVisible={setKeepFooterVisible}
+            inactivityBehavior={inactivityBehavior}
+            setInactivityBehavior={setInactivityBehavior}
+            countdownWarning={countdownWarning}
+            setCountdownWarning={setCountdownWarning}
+            alarmSound={alarmSound}
+            setAlarmSound={setAlarmSound}
+            warningBeep={warningBeep}
+            setWarningBeep={setWarningBeep}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
